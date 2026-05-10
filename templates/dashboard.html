@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Preply Performance Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+  :root {
+    --bg: #0d1117;
+    --card: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --green: #3fb950;
+    --orange: #d29922;
+    --red: #f85149;
+    --purple: #bc8cff;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 20px; }
+  h1 { font-size: 1.5rem; margin-bottom: 20px; }
+  h1 span { color: var(--muted); font-weight: normal; }
+  h2 { font-size: 1rem; color: var(--accent); margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .grid { display: grid; gap: 16px; margin-bottom: 24px; }
+  .grid-4 { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+  .grid-2 { grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); }
+  .grid-3 { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+  .stat { text-align: center; }
+  .stat .value { font-size: 1.8rem; font-weight: 700; }
+  .stat .label { font-size: 0.75rem; color: var(--muted); margin-top: 4px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .stat .green { color: var(--green); }
+  .stat .orange { color: var(--orange); }
+  .stat .red { color: var(--red); }
+  .stat .purple { color: var(--purple); }
+  .stat .blue { color: var(--accent); }
+  .chart-container { position: relative; height: 250px; }
+  .chart-container.tall { height: 350px; }
+  .insight { font-size: 0.85rem; color: var(--muted); margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
+  .insight strong { color: var(--text); }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 0.7rem; letter-spacing: 0.5px; }
+  td { color: var(--text); }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.7rem; font-weight: 600; }
+  .badge-green { background: rgba(63,185,80,0.15); color: var(--green); }
+  .badge-orange { background: rgba(210,153,34,0.15); color: var(--orange); }
+  .badge-red { background: rgba(248,81,73,0.15); color: var(--red); }
+  .flex { display: flex; justify-content: space-between; align-items: center; }
+  .recommendation { background: linear-gradient(135deg, rgba(88,166,255,0.08), rgba(188,140,255,0.08)); border: 1px solid var(--accent); }
+  .loading { text-align: center; color: var(--muted); padding: 40px; }
+  .error-state { text-align: center; color: var(--red); padding: 20px; }
+</style>
+</head>
+<body>
+
+<h1>Preply Performance Dashboard <span id="dateRange"></span></h1>
+
+<div id="content" class="loading">Loading KPIs...</div>
+
+<script>
+let kpis = null;
+
+async function loadData() {
+  try {
+    const res = await fetch('/api/kpis');
+    kpis = await res.json();
+    document.getElementById('dateRange').textContent =
+      `(${kpis.date_range?.start ?? '?'} — ${kpis.date_range?.end ?? '?'})`;
+    render();
+  } catch(e) {
+    document.getElementById('content').innerHTML =
+      `<div class="error-state">Failed to load data: ${e.message}</div>`;
+  }
+}
+
+function render() {
+  const $ = (id) => document.getElementById(id);
+  const html = [];
+
+  // === OVERVIEW STATS ===
+  html.push(`<div class="grid grid-4">`);
+  const stats = [
+    { value: `$${kpis.total_earnings.toLocaleString()}`, label: 'Total Earnings', cls: 'green' },
+    { value: `${kpis.total_paid_lessons}`, label: 'Paid Lessons', cls: 'blue' },
+    { value: `${kpis.total_trials}`, label: 'Trials', cls: 'orange' },
+    { value: `${kpis.total_unique_students}`, label: 'Unique Students', cls: 'purple' },
+    { value: `${kpis.conversion_rate}%`, label: 'Trial → Paid Rate', cls: 'green' },
+    { value: `$${kpis.avg_earning_per_lesson}`, label: 'Avg Earnings/Lesson', cls: 'green' },
+    { value: `${kpis.avg_lessons_per_week}/wk`, label: 'Avg Lessons/Week', cls: 'blue' },
+    { value: `${kpis.recent_active_students}`, label: 'Active (Last 90d)', cls: 'purple' },
+  ];
+  stats.forEach(s => {
+    html.push(`<div class="card stat"><div class="value ${s.cls}">${s.value}</div><div class="label">${s.label}</div></div>`);
+  });
+  html.push(`</div>`);
+
+  // === OPTIMAL PRICING RECOMMENDATION ===
+  html.push(`<h2>Optimal Pricing</h2><div class="grid grid-3">`);
+
+  // Top by total revenue
+  if (kpis.optimal_prices_by_revenue?.length) {
+    const best = kpis.optimal_prices_by_revenue[0];
+    html.push(`<div class="card recommendation">
+      <div class="stat">
+        <div class="value green">$${best.price}</div>
+        <div class="label">Optimal Price (by Revenue)</div>
+      </div>
+      <div class="insight">
+        Generated <strong>$${best.total_earnings.toLocaleString()}</strong>
+        over <strong>${best.lessons}</strong> lessons from
+        <strong>${best.unique_students}</strong> students.
+        Avg $${best.avg_earning_per_lesson}/lesson after Preply cut.
+      </div>
+    </div>`);
+  }
+
+  // Avg price
+  html.push(`<div class="card stat">
+    <div class="value blue">$${kpis.avg_lesson_price}</div>
+    <div class="label">Average Lesson Price (All Time)</div>
+    <div class="insight">
+      Range: $${kpis.min_price} — $${kpis.max_price}
+    </div>
+  </div>`);
+
+  // Avg monthly earnings
+  html.push(`<div class="card stat">
+    <div class="value green">$${kpis.avg_monthly_earnings.toLocaleString()}</div>
+    <div class="label">Average Monthly Earnings</div>
+    <div class="insight">
+      Best month: $${kpis.max_monthly_earnings.toLocaleString()}
+      &middot; Worst: $${kpis.min_monthly_earnings}
+    </div>
+  </div>`);
+
+  html.push(`</div>`);
+
+  // === PRICE COMPARISON TABLE ===
+  html.push(`<h2>Price Point Performance</h2><div class="grid grid-2">`);
+  html.push(`<div class="card">
+    <table>
+      <tr><th>Price</th><th>Lessons</th><th>Total Rev</th><th>Students</th><th>$/Lesson</th></tr>`);
+  (kpis.price_analysis || []).forEach(p => {
+    const revClass = p.price >= 10 ? 'green' : p.price >= 7 ? 'orange' : 'red';
+    html.push(`<tr>
+      <td><strong class="${revClass}">$${p.price}</strong></td>
+      <td>${p.lessons}</td>
+      <td>$${p.total_earnings.toLocaleString()}</td>
+      <td>${p.unique_students}</td>
+      <td>$${p.avg_earning_per_lesson}</td>
+    </tr>`);
+  });
+  html.push(`</table></div>`);
+
+  // Conversion by price
+  html.push(`<div class="card">
+    <table>
+      <tr><th>Price</th><th>Trials</th><th>Paid</th><th>Conv. Rate</th></tr>`);
+  (kpis.conversion_by_price || []).filter(c => c.total >= 5).forEach(c => {
+    const cls = c.conversion_rate >= 60 ? 'badge-green' : c.conversion_rate >= 30 ? 'badge-orange' : 'badge-red';
+    html.push(`<tr>
+      <td><strong>$${c.price}</strong></td>
+      <td>${c.trials}</td>
+      <td>${c.paid}</td>
+      <td><span class="badge ${cls}">${c.conversion_rate}%</span></td>
+    </tr>`);
+  });
+  html.push(`</table></div>`);
+  html.push(`</div>`);
+
+  // === CHARTS ===
+  html.push(`<h2>Trends</h2><div class="grid grid-2">`);
+
+  // Monthly revenue chart
+  html.push(`<div class="card"><div class="chart-container tall"><canvas id="monthlyChart"></canvas></div></div>`);
+
+  // Price over time chart
+  html.push(`<div class="card"><div class="chart-container tall"><canvas id="priceChart"></canvas></div></div>`);
+
+  // Hour distribution
+  html.push(`<div class="card"><div class="chart-container"><canvas id="hourChart"></canvas></div></div>`);
+
+  // Student retention
+  html.push(`<div class="card"><div class="chart-container"><canvas id="retentionChart"></canvas></div></div>`);
+
+  html.push(`</div>`);
+
+  // === TOP STUDENTS ===
+  html.push(`<h2>Top Students</h2><div class="grid grid-2">`);
+  html.push(`<div class="card">
+    <table>
+      <tr><th>#</th><th>Student</th><th>Lessons</th><th>Total Paid</th><th>Avg Price</th></tr>`);
+  (kpis.top_students || []).slice(0, 15).forEach((s, i) => {
+    html.push(`<tr>
+      <td>${i+1}</td>
+      <td>${s.name}</td>
+      <td>${s.lessons}</td>
+      <td>$${s.earnings.toLocaleString()}</td>
+      <td>$${s.avg_price}</td>
+    </tr>`);
+  });
+  html.push(`</table></div>`);
+
+  // Geography
+  html.push(`<div class="card">
+    <table>
+      <tr><th>Country</th><th>Lessons</th></tr>`);
+  Object.entries(kpis.student_geography || {}).slice(0, 15).forEach(([country, count]) => {
+    html.push(`<tr><td>${country}</td><td>${count}</td></tr>`);
+  });
+  html.push(`</table></div>`);
+  html.push(`</div>`);
+
+  // === RETENTION STATS ===
+  html.push(`<h2>Student Retention</h2><div class="grid grid-4">`);
+  const retentionCards = [
+    { value: kpis.avg_lessons_per_student, label: 'Avg Lessons/Student', cls: 'blue' },
+    { value: `${kpis.students_with_5plus}`, label: '5+ Lessons', cls: 'green' },
+    { value: `${kpis.students_with_10plus}`, label: '10+ Lessons', cls: 'purple' },
+    { value: `${Math.round(kpis.avg_student_lifespan_days)} days`, label: 'Avg Student Lifespan', cls: 'orange' },
+  ];
+  retentionCards.forEach(s => {
+    html.push(`<div class="card stat"><div class="value ${s.cls}">${s.value}</div><div class="label">${s.label}</div></div>`);
+  });
+  html.push(`</div>`);
+
+  document.getElementById('content').innerHTML = html.join('');
+
+  // Draw charts
+  drawMonthlyChart();
+  drawPriceChart();
+  drawHourChart();
+  drawRetentionChart();
+}
+
+function drawMonthlyChart() {
+  const months = (kpis.revenue_by_month || []).map(m => m.month);
+  const earnings = (kpis.revenue_by_month || []).map(m => m.earnings);
+  const lessons = (kpis.revenue_by_month || []).map(m => m.lessons);
+  new Chart(document.getElementById('monthlyChart'), {
+    type: 'bar',
+    data: {
+      labels: months,
+      datasets: [
+        { label: 'Earnings ($)', data: earnings, backgroundColor: 'rgba(63,185,80,0.6)', borderColor: '#3fb950', borderWidth: 1, yAxisID: 'y' },
+        { label: 'Lessons', data: lessons, backgroundColor: 'rgba(88,166,255,0.4)', borderColor: '#58a6ff', borderWidth: 1, yAxisID: 'y1' },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'top', labels: { color: '#8b949e' } } },
+      scales: {
+        x: { ticks: { color: '#8b949e', maxRotation: 45 }, grid: { color: '#21262d' } },
+        y: { position: 'left', ticks: { color: '#8b949e' }, grid: { color: '#21262d' }, title: { display: true, text: 'Earnings ($)', color: '#8b949e' } },
+        y1: { position: 'right', ticks: { color: '#8b949e' }, grid: { display: false }, title: { display: true, text: 'Lessons', color: '#8b949e' } },
+      }
+    }
+  });
+}
+
+function drawPriceChart() {
+  const prices = (kpis.price_over_time || []);
+  // Sample every Nth point to reduce noise
+  const step = Math.max(1, Math.floor(prices.length / 200));
+  const sampled = prices.filter((_, i) => i % step === 0);
+  new Chart(document.getElementById('priceChart'), {
+    type: 'line',
+    data: {
+      labels: sampled.map(p => p.date),
+      datasets: [{
+        label: 'Lesson Price ($)',
+        data: sampled.map(p => p.price),
+        borderColor: '#d29922',
+        backgroundColor: 'rgba(210,153,34,0.1)',
+        fill: true,
+        tension: 0.3,
+        pointRadius: 0,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { labels: { color: '#8b949e' } },
+        annotation: undefined,
+      },
+      scales: {
+        x: { ticks: { color: '#8b949e', maxTicksLimit: 20 }, grid: { color: '#21262d' } },
+        y: { ticks: { color: '#8b949e' }, grid: { color: '#21262d' }, title: { display: true, text: 'Price ($)', color: '#8b949e' } },
+      }
+    }
+  });
+}
+
+function drawHourChart() {
+  const hours = Array.from({length: 24}, (_, i) => `${i}:00`);
+  const dist = {};
+  (kpis.peak_hours || []).forEach(([h, c]) => dist[h] = c);
+  const data = hours.map(h => dist[parseInt(h)] || 0);
+  new Chart(document.getElementById('hourChart'), {
+    type: 'bar',
+    data: {
+      labels: hours,
+      datasets: [{
+        label: 'Lessons',
+        data,
+        backgroundColor: data.map(v => v > 100 ? 'rgba(63,185,80,0.6)' : v > 50 ? 'rgba(210,153,34,0.6)' : 'rgba(88,166,255,0.4)'),
+        borderColor: data.map(v => v > 100 ? '#3fb950' : v > 50 ? '#d29922' : '#58a6ff'),
+        borderWidth: 1,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: '#8b949e', maxTicksLimit: 12 }, grid: { color: '#21262d' } },
+        y: { ticks: { color: '#8b949e' }, grid: { color: '#21262d' } },
+      }
+    }
+  });
+}
+
+function drawRetentionChart() {
+  const counts = kpis.price_analysis?.map(p => ({ price: p.price, students: p.unique_students, lessons: p.lessons })) || [];
+  new Chart(document.getElementById('retentionChart'), {
+    type: 'scatter',
+    data: {
+      datasets: [{
+        label: 'Students per Price Point',
+        data: counts.map(p => ({ x: p.price, y: p.students, r: Math.sqrt(p.lessons) * 1.5 })),
+        backgroundColor: 'rgba(188,140,255,0.6)',
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { labels: { color: '#8b949e' } },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => `$${ctx.parsed.x} — ${ctx.parsed.y} students, ${Math.round(Math.pow(ctx.raw.r/1.5, 2))} lessons`
+          }
+        }
+      },
+      scales: {
+        x: { title: { display: true, text: 'Lesson Price ($)', color: '#8b949e' }, ticks: { color: '#8b949e' }, grid: { color: '#21262d' } },
+        y: { title: { display: true, text: 'Unique Students', color: '#8b949e' }, ticks: { color: '#8b949e' }, grid: { color: '#21262d' } },
+      }
+    }
+  });
+}
+
+loadData();
+</script>
+</body>
+</html>
